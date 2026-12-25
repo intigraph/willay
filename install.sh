@@ -23,6 +23,32 @@ def download(url, limit):
     return data
 
 
+class GitHub:
+    """Release lookup and download URLs; everything specific to this forge."""
+
+    def release(self, version):
+        """Metadata with tag_name, draft and prerelease; an empty version means latest."""
+        api = 'https://api.github.com/repos/intigraph/willay/releases/'
+        return json.loads(download(api + ('tags/v' + version if version else 'latest'), 2**20))
+
+    def assets(self, release):
+        """Published download URL for each asset name."""
+        return {asset['name']: asset['browser_download_url'] for asset in release['assets']}
+
+    def asset_url(self, tag, name):
+        """The only download URL accepted for an asset."""
+        return f'https://github.com/intigraph/willay/releases/download/{tag}/{name}'
+
+
+FORGES = {'github': GitHub()}
+
+
+def release_forge(name):
+    if name not in FORGES:
+        raise ValueError(f'unsupported release forge: {name!r}; supported: ' + ', '.join(FORGES))
+    return FORGES[name]
+
+
 def install(argv=None):
     parser = argparse.ArgumentParser(description='Install a checksummed Willay release wheel')
     parser.add_argument('--prefix', default=os.environ.get('PREFIX'))
@@ -33,8 +59,8 @@ def install(argv=None):
     version = os.environ.get('VERSION', '')
     if version and not re.fullmatch(r'\d+\.\d+\.\d+', version):
         raise ValueError('VERSION must be a stable version such as 0.1.0')
-    api = 'https://api.github.com/repos/intigraph/willay/releases/'
-    release = json.loads(download(api + ('tags/v' + version if version else 'latest'), 2**20))
+    forge = release_forge(os.environ.get('WILLAY_FORGE') or 'github')
+    release = forge.release(version)
     tag = release['tag_name']
     if release.get('draft') or release.get('prerelease') or not re.fullmatch(
         r'v\d+\.\d+\.\d+', tag
@@ -42,10 +68,9 @@ def install(argv=None):
         raise ValueError('release is not the requested stable version')
     version = tag[1:]
     wheel = f'willay-{version}-py3-none-any.whl'
-    base = f'https://github.com/intigraph/willay/releases/download/{tag}/'
-    assets = {asset['name']: asset['browser_download_url'] for asset in release['assets']}
+    assets = forge.assets(release)
     for name in ('SHA256SUMS', wheel):
-        if assets.get(name) != base + name:
+        if assets.get(name) != forge.asset_url(tag, name):
             raise ValueError('missing or noncanonical release asset: ' + name)
     prefix = Path(args.prefix).expanduser().absolute() if args.prefix else (
         Path.home() / '.local/share/willay' / tag

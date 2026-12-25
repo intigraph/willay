@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -170,6 +171,147 @@ class InstallerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             self.invoke(child=wrong)
         self.assertFalse(self.prefix.exists())
+
+
+# Replaces HTTP inside the real `sh install.sh` child: logs each URL, serves fixtures.
+FAKE_HTTP = """
+import io, json, os, urllib.error, urllib.request
+
+def fake(url, timeout=None):
+    with open(os.environ["FAKE_LOG"], "a") as log:
+        log.write(url + chr(10))
+    with open(os.environ["FAKE_RESPONSES"]) as source:
+        responses = json.load(source)
+    if url not in responses:
+        raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+    return io.BytesIO(responses[url].encode())
+
+urllib.request.urlopen = fake
+"""
+
+FAKE_UV = """#!/bin/sh
+mkdir -p "$UV_TOOL_BIN_DIR"
+printf '#!/bin/sh\\necho willay 0.1.0\\n' >"$UV_TOOL_BIN_DIR/willay"
+chmod +x "$UV_TOOL_BIN_DIR/willay"
+"""
+
+API = "https://api.github.com/repos/intigraph/willay/releases/"
+DOWNLOADS = "https://github.com/intigraph/willay/releases/download/v0.1.0/"
+WHEEL = "willay-0.1.0-py3-none-any.whl"
+
+
+class ForgeTests(unittest.TestCase):
+    """Run the whole script with fake HTTP and uv; compare literal URLs and exit codes."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="willay-installer-forge-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.home = self.root / "home"
+        self.log = self.root / "urls.log"
+        self.log.touch()
+        for directory in ("home", "bin", "fake"):
+            (self.root / directory).mkdir()
+        (self.root / "fake/sitecustomize.py").write_text(FAKE_HTTP)
+        (self.root / "bin/uv").write_text(FAKE_UV)
+        (self.root / "bin/uv").chmod(0o755)
+        (self.root / "bin/python3").symlink_to(sys.executable)
+        release = json.dumps(
+            {
+                "tag_name": "v0.1.0",
+                "assets": [
+                    {"name": name, "browser_download_url": DOWNLOADS + name}
+                    for name in ("SHA256SUMS", WHEEL)
+                ],
+            }
+        )
+        wheel = "fixture wheel; never executed"
+        self.responses = {
+            API + "latest": release,
+            API + "tags/v0.1.0": release,
+            DOWNLOADS + "SHA256SUMS": hashlib.sha256(wheel.encode()).hexdigest() + "  " + WHEEL,
+            DOWNLOADS + WHEEL: wheel,
+        }
+
+    def run_script(self, **environment):
+        responses = self.root / "responses.json"
+        responses.write_text(json.dumps(self.responses))
+        result = subprocess.run(
+            ["sh", str(SOURCE)],
+            env={
+                "HOME": str(self.home),
+                "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
+                "PYTHONPATH": str(self.root / "fake"),
+                "FAKE_LOG": str(self.log),
+                "FAKE_RESPONSES": str(responses),
+                **environment,
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        return result, self.log.read_text().splitlines()
+
+    def test_default_forge_requests_the_same_urls(self):
+        for version, lookup in (("", "latest"), ("0.1.0", "tags/v0.1.0")):
+            for forge in ({}, {"WILLAY_FORGE": ""}, {"WILLAY_FORGE": "github"}):
+                with self.subTest(version=version, forge=forge):
+                    self.log.write_text("")
+                    prefix = self.root / f"prefix-{lookup.replace('/', '-')}-{forge}"
+                    result, urls = self.run_script(VERSION=version, PREFIX=str(prefix), **forge)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        urls, [API + lookup, DOWNLOADS + "SHA256SUMS", DOWNLOADS + WHEEL]
+                    )
+                    self.assertTrue((prefix / "bin/willay").is_file())
+
+    def test_unsupported_forge_refused_without_a_request(self):
+        for forge in ("gitlab", "forgejo", "GitHub", "https://example.test"):
+            with self.subTest(forge=forge):
+                result, urls = self.run_script(WILLAY_FORGE=forge)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(urls, [])
+                self.assertEqual(
+                    result.stderr,
+                    f"Willay install refused: unsupported release forge: {forge!r}; "
+                    "supported: github\n",
+                )
+                self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_failed_lookup_still_fails(self):
+        self.responses.clear()
+        result, urls = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(urls, [API + "latest"])
+        self.assertEqual(result.stderr, "Willay install refused: HTTP Error 404: Not Found\n")
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_installer_takes_every_url_from_the_selected_forge(self):
+        class Example:
+            def release(self, version):
+                return {"tag_name": "v" + version}
+
+            def assets(self, release):
+                return {name: self.asset_url("v0.1.0", name) for name in ("SHA256SUMS", WHEEL)}
+
+            def asset_url(self, tag, name):
+                return f"https://forge.example.test/{tag}/{name}"
+
+        requested = []
+
+        def download(url, _limit):
+            requested.append(url)
+            return b"stop here"
+
+        with (
+            patch.dict(INSTALLER["FORGES"], {"example": Example()}),
+            patch.dict(INSTALLER, download=download),
+            patch("shutil.which", return_value="/fixture/uv"),
+            patch.dict(os.environ, {"VERSION": "0.1.0", "WILLAY_FORGE": "example"}),
+            self.assertRaisesRegex(ValueError, "wheel checksum"),
+        ):
+            INSTALLER["install"](["--prefix", str(self.root / "example")])
+        self.assertEqual(requested, ["https://forge.example.test/v0.1.0/SHA256SUMS"])
 
 
 if __name__ == "__main__":

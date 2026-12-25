@@ -31,7 +31,8 @@ under `~/.local/share/willay`, then links the verified command at
 destination or command, including a dangling command symlink; `VERSION=0.1.0` pins a release, `PREFIX` or `--prefix`
 chooses a new destination, and `--dry-run` checks metadata without installing or
 verifying payload bytes. To pass options through a pipe use `sh -s -- --dry-run`;
-set VERSION/PREFIX on the `sh` process, not on curl.
+set VERSION/PREFIX on the `sh` process, not on curl. Releases come from GitHub,
+the only supported forge; any other `WILLAY_FORGE` value is refused before a request.
 
 The release checksum trusts the publisher and HTTPS; it is not an independent
 signature. Runtime dependencies are resolved from PyPI by uv and are not covered

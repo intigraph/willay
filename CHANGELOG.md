@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/intigraph/willay/compare/v0.2.1...v0.2.2) (2027-01-01)
+
+
+### Bug Fixes
+
+* **install:** authenticate release lookups in CI ([#14](https://github.com/intigraph/willay/issues/14)) ([ae927d2](https://github.com/intigraph/willay/commit/ae927d2621d4dd6210903baafcd27dff5f019de4))
+
 ## [0.2.1](https://github.com/intigraph/willay/compare/v0.2.0...v0.2.1) (2026-11-15)
 
 

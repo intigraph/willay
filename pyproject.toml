@@ -1,6 +1,6 @@
 [project]
 name = "willay"
-version = "0.2.1"
+version = "0.2.2"
 description = "Agent-written TOML dialogue, voices, sound effects and private podcasts"
 license = "Apache-2.0"
 readme = "README.md"

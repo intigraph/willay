@@ -301,17 +301,19 @@ class ForgeTests(unittest.TestCase):
 
         def download(url, _limit):
             requested.append(url)
-            return b"stop here"
+            # A valid checksum line leads to the wheel; its wrong payload stops the install.
+            return f"{'0' * 64}  {WHEEL}".encode()
 
         with (
             patch.dict(INSTALLER["FORGES"], {"example": Example()}),
             patch.dict(INSTALLER, download=download),
             patch("shutil.which", return_value="/fixture/uv"),
             patch.dict(os.environ, {"VERSION": "0.1.0", "WILLAY_FORGE": "example"}),
-            self.assertRaisesRegex(ValueError, "wheel checksum"),
+            self.assertRaisesRegex(ValueError, "wheel checksum mismatch"),
         ):
             INSTALLER["install"](["--prefix", str(self.root / "example")])
-        self.assertEqual(requested, ["https://forge.example.test/v0.1.0/SHA256SUMS"])
+        base = "https://forge.example.test/v0.1.0/"
+        self.assertEqual(requested, [base + "SHA256SUMS", base + WHEEL])
 
 
 if __name__ == "__main__":

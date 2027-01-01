@@ -33,6 +33,8 @@ chooses a new destination, and `--dry-run` checks metadata without installing or
 verifying payload bytes. To pass options through a pipe use `sh -s -- --dry-run`;
 set VERSION/PREFIX on the `sh` process, not on curl. Releases come from GitHub,
 the only supported forge; any other `WILLAY_FORGE` value is refused before a request.
+If a shared IP address hits GitHub's anonymous API limit, set `WILLAY_GITHUB_TOKEN` on
+the `sh` process; it is sent only with the release lookup, never with downloads.
 
 The release checksum trusts the publisher and HTTPS; it is not an independent
 signature. Runtime dependencies are resolved from PyPI by uv and are not covered

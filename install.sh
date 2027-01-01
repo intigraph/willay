@@ -15,8 +15,12 @@ import tempfile
 import urllib.request
 
 
-def download(url, limit):
-    with urllib.request.urlopen(url, timeout=30) as response:
+def download(url, limit, token=''):
+    request = urllib.request.Request(url)
+    if token:
+        # Unredirected: a redirect target never receives the token.
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
+    with urllib.request.urlopen(request, timeout=30) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError('download exceeds size limit')
@@ -29,7 +33,12 @@ class GitHub:
     def release(self, version):
         """Metadata with tag_name, draft and prerelease; an empty version means latest."""
         api = 'https://api.github.com/repos/intigraph/willay/releases/'
-        return json.loads(download(api + ('tags/v' + version if version else 'latest'), 2**20))
+        # Optional: anonymous lookups share a small hourly limit per IP address.
+        token = os.environ.get('WILLAY_GITHUB_TOKEN', '')
+        if token and not re.fullmatch(r'[!-~]+', token):
+            raise ValueError('WILLAY_GITHUB_TOKEN is malformed')
+        return json.loads(download(api + ('tags/v' + version if version else 'latest'), 2**20,
+                                   token))
 
     def assets(self, release):
         """Published download URL for each asset name."""

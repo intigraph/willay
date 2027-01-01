@@ -33,30 +33,44 @@ jobs:
         run: python3 tests/test_installer.py
       - name: Published release private install and retained-destination refusal
         shell: bash
+        env:
+          WILLAY_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Only the installer's release lookup gets the token; the installed command does not.
+          lookup_token=$WILLAY_GITHUB_TOKEN
+          unset WILLAY_GITHUB_TOKEN
+          run_installer() { WILLAY_GITHUB_TOKEN="$lookup_token" sh install.sh "$@"; }
           export PREFIX="$RUNNER_TEMP/willay-release"
           export VERSION=0.1.0
-          sh install.sh --dry-run
+          run_installer --dry-run
           test ! -e "$PREFIX"
-          sh install.sh
+          run_installer
           test "$("$PREFIX/bin/willay" --version)" = 'willay 0.1.0'
-          if sh install.sh; then
+          if run_installer 2>"$RUNNER_TEMP/refusal"; then
             echo 'existing install was overwritten' >&2
             exit 1
           fi
+          cat "$RUNNER_TEMP/refusal" >&2
+          grep -qF 'destination already exists; retained unchanged' "$RUNNER_TEMP/refusal"
           test "$("$PREFIX/bin/willay" --version)" = 'willay 0.1.0'
       - name: Default command discovery without shell-profile changes
         shell: bash
+        env:
+          WILLAY_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Only the installer's release lookup gets the token; the installed command does not.
+          lookup_token=$WILLAY_GITHUB_TOKEN
+          unset WILLAY_GITHUB_TOKEN
+          run_installer() { WILLAY_GITHUB_TOKEN="$lookup_token" sh install.sh "$@"; }
           export HOME="$RUNNER_TEMP/willay-default-home"
           mkdir -p "$HOME"
           unset PREFIX
           export VERSION=0.1.0
-          sh install.sh --dry-run
+          run_installer --dry-run
           test ! -e "$HOME/.local"
-          sh install.sh
+          run_installer
           test -L "$HOME/.local/bin/willay"
           test "$("$HOME/.local/bin/willay" --version)" = 'willay 0.1.0'
           test ! -e "$HOME/.profile"
